@@ -1,128 +1,53 @@
 ---
 name: studio5000-echo-engineering
 description: >-
-  Studio 5000 Logix Designer v35 program editing and FactoryTalk Logix Echo testing
-  via the studio5000-mcp tools. Use when working with ACD/L5X projects, ladder or ST
-  edits, Logix Designer GUI export/import/verify, Echo download, or online tag
-  read/write/test against an Echo emulator.
+  Use the studio5000 MCP for Studio 5000 Logix Designer v35 ACD or controller L5X
+  full builds (全编译、整机编译、编译验证) on a fresh local FactoryTalk Logix Echo
+  controller, offline L5X inspection and comparison, PackML logic review,
+  or separate Ladder and Structured Text drafts (梯形图、ST 草稿).
 ---
 
-# Studio 5000 + Logix Echo Engineering
+# Studio 5000 v35 and Logix Echo
 
-## Safety
+## Choose the requested operation
 
-- Prefer timestamped working copies of ACD/L5X. Do not overwrite the user's original project unless asked.
-- CIP writes (`echo_write`, `echo_run_test` writes) only target Echo emulators. Do not set `STUDIO5000_MCP_ALLOW_REAL_PLC` unless the user explicitly requests it.
-- Call `echo_snapshot` on the target Echo controller before `echo_download` overwrites it.
-- GUI automation leaves unexpected dialogs untouched and aborts. Never invent clicks through licensing, save-prompts, or error dialogs.
-- Never go online or download to a real PLC through this skill unless the user explicitly directs it.
+- **Inspect, compare or edit** an existing exported `.L5X`. If only an ACD is available, obtain a current offline export for these tasks. Never rename a binary project or start a build just to inspect it.
+- **Full build** a complete v35 `.ACD` or controller `.L5X` with `full_build` and `full_build_status`. An ACD needs no separate export for this path. Use the requested revision. Prefer the current ACD over a stale export. If asked to compile a change, use the verified draft containing it.
+- **Runtime requests** are outside this server's capabilities. Offer offline analysis of logic or supplied traces. Never enter RUN, write or force tags, access hardware or reuse an existing Echo controller.
+- Use absolute local paths. When checking setup, call `environment_report`. Check `studio5000_v35_xsd.available` for drafts and `full_build.missing` for build dependencies. Echo service, license and exact firmware are checked during a build.
+- If tools appear stale, reconnect to the configured `studio5000` stdio server. If still unavailable, limit work to offline inspection and disclose the missing checks. Never use Computer Use, GUI automation or keyboard macros for a build.
 
-## Pre-flight: no-EDS devices (before any export/import)
+## Protect the project
 
-Third-party / generic Ethernet modules **without a usable EDS on this PC** lose their IO tags on L5X export↔import. That breaks verify/download. Treat this as a **hard gate** — do not start `gui_export_l5x` / `gui_import_l5x` until the user chooses.
+Keep safety-related projects read-only. Never change signatures, locks, protection or encrypted code. Signed or locked safety projects are inspection-only. For unsigned, unlocked GuardLogix projects, only an unmodified isolated copy may undergo a full build. Redundant pairs are unsupported.
 
-1. Inspect the project modules (ACD tree or L5X `Modules`) for known/likely no-EDS devices.  
-   This machine’s known set: `weight_plc`, `Festo`, `ArrangleIO`, `PressureF`, `Host`, `SecondCount` (and any other non-Rockwell Ethernet node without local EDS).
-2. **Stop and ask the user** (do not auto-strip):
+Before an export/import round trip, including a full build, check available module information and previous diagnostics for missing EDS files. The MCP cannot inventory installed EDS files. A module name alone does not establish a missing EDS. If there is credible unresolved risk of losing I/O tags, identify the modules and get the user's choice before proceeding.
 
-   > 项目里有无 EDS 设备（列出名称）。L5X 导入/导出后 IO 标签会丢失。请选择：  
-   > **A)** 为 Echo 临时删除这些模块及依赖程序/引用（可还原的工作副本）  
-   > **B)** 你先在本机手动安装/导入对应 EDS，装好后告诉我再继续导入导出  
-   > **C)** 取消本次导入导出
+> 模块 [名称] 可能缺少可用 EDS，导入导出时可能丢失 I/O 标签。请选择 A 使用单独准备的精简副本，B 安装对应 EDS 后再继续，或 C 取消本次导入导出。
 
-3. Only after the user answers:
-   - **A** → work on a timestamped copy; remove modules + delete/NOP dependent programs/rungs; convert consumed tags (e.g. `ReceiveFrom170`) to Base if needed; then continue the toolchain.  
-     JOYO/Damin refs that typically go with the set above: drop or NOP `EM13_SpaceFeeder01` / `EM30_IO_Status`; PF525 AOI types may also need cleanup.
-   - **B** → wait; do not call export/import until the user confirms EDS are installed.
-   - **C** → stop.
+Never strip modules, disable dependent logic, change controller type or bypass checks to obtain a passing build. A reduced copy can establish results only for that copy. Offline review of an existing export can continue independently.
 
-Never silently strip no-EDS content “to make Echo work.”
+## Inspect or compare L5X
 
-## Default toolchain (no SDK/COM licence)
+1. Run `inspect_l5x` and `validate_l5x`. Record the source SHA-256, revision, target, safety evidence, task scheduling and baseline issues. Distinguish a missing XSD check from a failed one. Top-level `ok` alone says nothing about validity.
+2. Use `list_routines` and `search_l5x` to locate candidates. Confirm the exact program, routine, language, numbered item and text with `read_routine`. Page through truncated lists and routine reads. Narrow truncated searches. Search can omit ST lines, so read the routine before concluding a reference is absent.
+3. Use `compare_l5x(path_a, path_b)` for two exports. Report truncation and check the relevant routines directly. A redacted, bounded diff cannot establish byte identity.
 
-Assume the license-free path unless `logix_backend_status` proves COM/SDK works. Run the **no-EDS pre-flight** first when the project has Ethernet third-party modules.
+For PackML, trace `Selected`, Resetting, Idle, Starting, Execute, master motion and the equipment module's gates in order. Check for circular dependencies such as `StartExecutionDone` depending on a state that waits for that same Done bit. Separate observed source from inferred behavior. Only independent runtime evidence can demonstrate the state sequence and motion.
 
-1. `gui_export_l5x` — ACD → L5X (Logix Designer v35 on a background virtual desktop).
-2. L5X tools — `l5x_summary`, `l5x_get_routine`, `l5x_list_tags`, `l5x_validate_rung`, `l5x_edit_rung`, `l5x_add_tag`, `l5x_add_routine`, `l5x_set_st_routine`, …
-3. `l5x_set_controller_type` — retarget full-project L5X to the Echo catalog (5580 emulator → `1756-L85E` major 35 unless verify/download says otherwise).
-4. `gui_import_l5x` — L5X → new ACD.
-5. `gui_verify` — Logic > Verify > Controller; fix errors before download.
-6. `echo_snapshot` → `echo_download` → `echo_list_programs` / `echo_read` / `echo_run_test`.
+## Create a draft only when requested
 
-If a needed L5X structure change has no tool (for example scheduling a new program on a continuous task), apply a minimal XML edit, then re-verify.
+1. Require a v35 export with `xsd.schema_checked=true` and `xsd.schema_valid=true`. Resolve ambiguous targets first. Stop on safety evidence, protected source, a routine with `LogicHash`, or a source hash change.
+2. For one existing RLL rung use `replace_ladder_rung_text` with `rung_number`. For one existing ST line use `replace_st_line_text` with `line_number`. Pass `path`, `program_name`, `routine_name`, the exact text just read as `expected_old_text`, and `new_text`. Take the number from the item's `number` field. Pagination uses a separate offset. Re-read on a stale edit. Never bypass a refusal with raw XML edits.
+3. Check `status=draft_created`, a distinct `output_file`, and the source and output hashes. Re-read the edited routine, compare the draft with its input and validate again. Stop on unintended changes or new issues. Chain multiple changes through the last verified draft.
+4. Report input and draft paths, hashes, changed identifiers, XSD results, `structural_issues` and `logic_hygiene_issues`. Flag any partial draft. If the user also requested a build, continue with the final verified draft and check the job’s `source_sha256` against its `output_sha256`. Otherwise report compilation as unperformed.
 
-After `gui_import_l5x`, Logix Designer may show `Logix Designer - <ControllerName> [catalog]` without `in <file>.ACD`. The GUI client matches that form to the ACD basename stem so verify/download can proceed on the open window.
+## Full build (全编译)
 
-`gui_verify` reads the Errors RICHEDIT even when that pane is not visible; the status bar also shows `Verify complete with no errors or warnings.`
+1. Call `full_build(path, output_dir)` once. Use an existing local history or working directory outside live PLC/HMI folders, or omit `output_dir` for the server default. Each accepted request creates a unique `build_dir`. If the request fails before returning a directory, report the error.
+2. Keep the MCP session open. While `status=running`, call `full_build_status(build_dir, wait_seconds=20)` repeatedly using that exact directory. Initial acceptance and `compile_status=pending` are intermediate results. Run one job per user at a time.
+3. Only report success when **both** `status=passed` and `compile_status=passed`. Verify the hashes of the source, candidate and readback. Review import diagnostics, readback checks and Echo evidence. The first download must target only this job's new matching loopback controller, with `controller_mode=HardProgram`, `in_run=false`, `load_confirmed=true` and `cleanup=removed`.
+4. On failure or unknown status, report the phase and error. Check the returned directory, `worker.log`, `import.log`, `feedback.jsonl` and `echo.json` as available. Recheck the same job if interrupted. Confirm cleanup before retrying a corrected failure in a fresh job. Never delete unidentified resources.
+5. Report the build directory. Identify `candidate.ACD` and `readback.L5X` as a review pair only on success. Separate import warnings from the unavailable compiler warning count. No compiler cache is saved, no logic ran and functional safety remains unvalidated.
 
-For Echo proof of a free-running wrap, write near the threshold (e.g. `Cnt=4995`) and `expect` a low band — do not try to watch the climb from 0 over CIP.
-
-## Ladder notes
-
-- Neutral text must end with `;`. Branches use `[A,B]`.
-- Validate with `l5x_validate_rung` before `l5x_edit_rung` (unknown tags rejected unless `force=true`).
-- Program-scope CIP names: `Program:Name.Tag`. Controller tags: bare name.
-- Large L5X files may exceed editor patch limits — use a short Python `read → replace-in-EM-section → write` for targeted rung edits, then `gui_import_l5x` / `gui_verify`.
-
-## Reference recipe: free-running counter
-
-Controller tag `Cnt` (`DINT`). Program `CounterTest`, RLL `MainRoutine`:
-
-```text
-ADD(Cnt,1,Cnt);
-GRT(Cnt,5000)MOV(0,Cnt);
-```
-
-Schedule `CounterTest` on the continuous task. After download to Echo:
-
-1. `echo_write({"Cnt": 4990})` (every-scan ADD is too fast to watch from 0).
-2. `echo_run_test` / `echo_read` until `Cnt` wraps through clear into a low band (e.g. `< 100`).
-
-## PackML machine projects (JOYO / Damin-style)
-
-Do **not** prove a new EM by forcing motion tags alone. Start PackML, get the master running, then judge the new logic.
-
-### Required online order
-
-1. Complete **no-EDS pre-flight** (user chooses strip vs install EDS) → retarget → `gui_import_l5x` → `gui_verify` (0 errors) → `echo_snapshot` → `echo_download`.
-2. Echo-only: keep `EM00` (master) + the EM under test `Selected`; clear other `EMxx_Conditions.Selected` (many Selected modules block EnableDone / Resetting).
-3. Mode auto: `HMI_I_MachineMode=1` → `Unit01_Auto` true; clear `HoldingEvent1/2`, `Stopevent`.
-4. PackML: Clear → Stop → Reset until `Sts_Idle` (watch `Wrk_SEQ_Resetting` / Enable→Home→Prepare Done — leftover `SEQ=1000` can look like Idle without a real Resetting pass).
-5. Start → wait `Sts_Starting` → `Sts_Execute` with master `CommandVelocity` / position wrapping.
-6. Only then set operator gates (e.g. `G_SealAllowRun`) and sample the EM under test.
-
-### GUI / import pitfalls (already fixed in MCP client; do not re-break)
-
-- Import window title may be `Logix Designer - <ControllerName> [catalog]` without `in <file>.ACD` — match ACD stem.
-- Errors pane can be invisible; read cloaked RICHEDIT + status bar “Verify complete…”.
-- After import, wait ≥3s settle before re-verify so “Verifying Controller” is not treated as stuck.
-
-### Platform / size
-
-- Damin bring-up failures on Echo were **5069 ↔ 5580 platform** (retarget to `1756-L85E`), not “project too large”.
-- No-EDS handling is gated in **Pre-flight** above — never invent a silent strip mid-import.
-
-### New EM clone checklist (e.g. EM16_SealingDown from EM14)
-
-- Clone module + axis + program; schedule on the same continuous task as siblings.
-- PackML Done bits must not form cycles. Classic deadlock:  
-  `StartExecutionDone` ← `Sts_Started` ← `Wrk_EM_Executing` ← `StartExecutionDone`.  
-  For non-cam EMs use pass-through: `XIC(Inp_Commands.StartExecution)OTE(Out_EMConditions.StartExecutionDone);`
-- Resetting: home-only if that is the design; `PrepareExecutionDone` may be immediate. `EnableDone` needs real axis enable (`Sts_EnableDone`), not CIP overwrite of Done bits.
-- Motion trigger for MAM: rising edge must **`OTL`** the trig bit; clear on `PC`. `OTE` + `ONS` only enables MAM for one scan — unreliable for time/distance moves.
-- Angle window: `LIM(master±Win)` on `Ref_MasterAxis.CommandPosition` with Auto + allow-run + HMI active gates.
-- “MATC-like” time+distance: use `MAM(..., Seconds, ...)` when the project has no MATC opcode.
-- CIP sampling: one-scan bits (`ONS`/`OTE` trig) are easy to miss — also watch `MI_MAM_*.IP` / `.PC` and axis `ActualPosition` / `CommandPosition`.
-
-### Echo bring-up tags (typical)
-
-- State: `UN01_MachineStateModel.Sts_*`, `Program:OP01_Production.Wrk_SEQ_Resetting|Starting`
-- Commands/Done: `UN01.Commands.*`, `UN01.EMConditions_ALL.*`, `EMxx_Conditions.*`
-- Master: `EM00_MachineMaster.ActualPosition`, `CommandVelocity`
-- Gate: `Unit01_Auto`, `G_SealAllowRun` (often OTU’d outside Execute — rewrite while sampling if needed)
-
-## Completion
-
-- Report which MCP tools ran, verify/download outcomes, and live tag evidence.
-- For PackML EMs: state evidence must include Idle → Execute + master motion **before** claiming the new EM logic is correct.
-- Note any GUI dialogs, catalog/firmware mismatches, or missing MCP capabilities discovered during the run.
+A build leaves the original intact. Only replace a formal baseline on explicit request after a successful build. Compare against the current baseline, retain a backup and stop on concurrent saves. Use the matched candidate and readback from one job and verify both hashes after copying. Never deploy to hardware.

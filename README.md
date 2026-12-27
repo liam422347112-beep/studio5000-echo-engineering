@@ -1,86 +1,81 @@
 # studio5000-echo-engineering
 
-Cursor Agent Skill for **Studio 5000 Logix Designer v35** program editing and **FactoryTalk Logix Echo** testing via the `studio5000-mcp` toolchain (L5X edit → GUI import/verify → Echo snapshot/download → CIP tag prove-out).
+A Cursor and Codex skill for **Studio 5000 Logix Designer v35**. It uses the local `studio5000` MCP server to review L5X exports, create separate Ladder or ST drafts, and verify full builds on a new temporary FactoryTalk Logix Echo controller.
 
-Validated end-to-end on a PackML machine project (JOYO / Damin-style): import/verify/download, PackML Idle → Execute with master running, then prove a new EM (e.g. sealing-down LIM±Win → time-based MAM).
+**中文速览**　检查和改逻辑用导出的 L5X。全编译可直接用当前 ACD 或完整控制器 L5X。只在本次新建的本机 Echo 上以 HardProgram 模式首次下载，核对结果后清理。原工程保持不变，编译通过不代表设备动作已验证。
 
-## What this skill covers
+## What to ask
 
-- Safe Echo-only CIP writes and pre-download snapshots
-- **No-EDS pre-flight gate** before any L5X export/import (user chooses strip vs install EDS)
-- License-free GUI path: export → L5X tools → retarget `1756-L85E` → import → verify → Echo download
-- PackML online order: do not bypass state machine to “make tags move”
-- New EM clone pitfalls (StartExecutionDone deadlock, `OTL` motion triggers, Selected-module gating)
+| Example request | What the skill does |
+| --- | --- |
+| 检查这份 L5X，找出 EM16 卡在 Starting 的可能原因。 | Inspect scheduling and follow PackML dependencies offline. Identify what would require a runtime trace. |
+| 把 Main/Sequence 第 22 行改成指定的 ST 语句，给我草稿和差异。 | Check the v35 schema, read the current line, create a separate draft, compare and revalidate it. |
+| 用当前 ACD 全编译，保留历史目录里的结果。 | Start `full_build` and poll `full_build_status` through import, readback, first download and cleanup. |
 
-## Install into Cursor
+The older GUI and online tag workflow has been retired from this skill. The current server does not provide GUI Build, online reads or writes, forcing, RUN, hardware access or downloads to existing Echo controllers. A successful build leaves logic execution and safety validation outstanding.
 
-### Option A — Personal skill (all projects)
+## Install the skill
 
-Copy the skill folder into your Cursor user Agent Store skills directory:
+This repository contains the skill and a compatibility check. Install the **companion Python stdio server** separately. If your client already exposes `studio5000`, keep that registration and check it below.
 
-```text
-skills/studio5000-echo-engineering/SKILL.md
-```
+- **Cursor** loads the [project copy](.cursor/skills/studio5000-echo-engineering/SKILL.md) in this checkout. For another project, copy the whole `studio5000-echo-engineering` folder under its `.cursor/skills/`.
+- **Codex** can use the [same skill](skills/studio5000-echo-engineering/SKILL.md) under the target project's `.agents/skills/` or your personal `~/.agents/skills/`. If you already use `studio5000-l5x`, select one skill for the task to avoid duplicate instructions.
 
-On this machine that is typically under:
-
-```text
-%LOCALAPPDATA%\Cursor\AgentStores\cursor_agent_stores\u529694454\files\skills\
-```
-
-Or clone and copy:
+For example, from this repository in PowerShell, install a personal Codex copy if one does not already exist.
 
 ```powershell
-git clone https://github.com/liam422347112-beep/studio5000-echo-engineering.git
-Copy-Item -Recurse .\studio5000-echo-engineering\skills\studio5000-echo-engineering `
-  "$env:LOCALAPPDATA\Cursor\AgentStores\cursor_agent_stores\u529694454\files\skills\"
+$skills = Join-Path $HOME '.agents\skills'
+New-Item -ItemType Directory -Force -Path $skills | Out-Null
+if (-not (Test-Path (Join-Path $skills 'studio5000-echo-engineering'))) {
+    Copy-Item -Recurse -LiteralPath .\skills\studio5000-echo-engineering -Destination $skills
+}
 ```
 
-### Option B — Project skill
+## Connect the local MCP
 
-Copy into the repo you are working in:
+Use the Windows server distribution containing `server.py`, `l5x.py`, `full_build.py`, `native_build.ps1`, `echo_build.ps1` and `requirements.txt`. The local setup uses Python 3.12 and MCP SDK 1.26.0. On a fresh install, run `py -3.12 -m pip install -r requirements.txt` from the **server** directory. Adapt the absolute paths below to your installation.
 
-```text
-.cursor/skills/studio5000-echo-engineering/SKILL.md
-```
-
-This repository already includes that path for convenience.
-
-### Invoke
-
-In Cursor Agent chat, name the skill or work on ACD/L5X/Echo/PackML topics so the agent loads it. Companion MCP server must be configured (see below).
-
-## Companion MCP: studio5000-mcp
-
-This skill assumes the `studio5000-mcp` Python MCP server is available (tools such as `gui_export_l5x`, `gui_import_l5x`, `gui_verify`, `echo_snapshot`, `echo_download`, `echo_read`, `echo_write`).
-
-Example Cursor MCP config:
+**Cursor** — merge this server entry into your MCP settings.
 
 ```json
 {
   "mcpServers": {
-    "studio5000-echo": {
-      "command": "py",
-      "args": ["-3.12", "-m", "studio5000_mcp"],
-      "cwd": "d:/path/to/studiomcp",
-      "env": {
-        "ECHO_IP": "127.0.0.1",
-        "ECHO_SLOT": "0"
-      }
+    "studio5000": {
+      "command": "C:/Tools/Python312/python.exe",
+      "args": ["-B", "C:/Tools/studio5000-mcp/server.py"]
     }
   }
 }
 ```
 
-Requires Windows + Studio 5000 Logix Designer v35 + FactoryTalk Logix Echo for the full GUI/Echo path.
+**Codex** — for a new registration with the Windows npm launcher and the server installed under `$HOME\.codex\tools`, run the following in PowerShell.
 
-## Hard rules (summary)
+```powershell
+$python = py -3.12 -c "import sys; print(sys.executable)"
+$server = Join-Path $HOME '.codex\tools\studio5000-mcp\server.py'
+codex.cmd mcp add studio5000 -- $python -B $server
+```
 
-1. **No-EDS first** — if third-party Ethernet modules lack local EDS, stop and ask: temporary strip for Echo, or user installs EDS, or cancel. Never silent-strip.
+Reconnect the client and call `environment_report`. Drafts require the Studio 5000 v35 XSD. Full builds require native v35 services, x86 Windows PowerShell, PowerShell 7 and a licensed local Echo service with matching firmware. No target IP or slot is configured by the skill.
 
-Full agent instructions: [`skills/studio5000-echo-engineering/SKILL.md`](skills/studio5000-echo-engineering/SKILL.md)  
-Extended notes: [`docs/reference.md`](docs/reference.md)
+## Check compatibility
+
+From this checkout, use the same Python environment as the server. The [check script](scripts/check_mcp.py) compares the two skill copies, starts a trusted local stdio server, checks the 11 tool names and argument names, and calls only `environment_report`. It takes no project file and starts no build. Omit the path to use the default shown here.
+
+```powershell
+py -3.12 .\scripts\check_mcp.py "$HOME\.codex\tools\studio5000-mcp\server.py"
+```
+
+A successful check confirms the interface. Review any missing dependencies it prints. Echo service availability, license and firmware are verified at build time.
+
+## Before a build
+
+- Resolve suspected missing EDS files before an import/export round trip. Never silently remove modules or retarget the CPU.
+- Only `status=passed` **and** `compile_status=passed` indicate build success. Review import warnings separately. The compiler warning count is unavailable.
+- Keep `candidate.ACD` and `readback.L5X` together in the job directory. Publishing them requires a separate, explicit decision.
+
+See the [agent instructions](skills/studio5000-echo-engineering/SKILL.md) and [tool reference, diagnostics and PackML review notes](docs/reference.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
